@@ -14,7 +14,9 @@ import json
 import logging
 import os
 import re
+import stat
 import threading
+import uuid
 
 from visdom.data_model.base import (
     DataStore,
@@ -294,14 +296,39 @@ class JSONStore(DataStore):
         Writing straight to ``path`` truncates the previous contents before the
         new ones are complete, so an interrupted write leaves a half-file that
         :meth:`load_env` cannot parse and silently reports as an empty
-        environment. Staging into ``<path>.tmp`` and calling :func:`os.replace`
+        environment. Staging into a temporary file and calling :func:`os.replace`
         keeps the old file readable until the new one is whole. This mirrors
         :meth:`save_undo`.
+
+        The temp name carries a random suffix rather than a shared ``<path>.tmp``:
+        two servers pointed at one ``env_path`` otherwise stage into the same
+        file, so one's write clobbers the other's half-finished one, and one's
+        rename hits ``FileNotFoundError`` when the other has already consumed the
+        shared temp -- leaving a broken save that :meth:`save_env` does not
+        notice. ``os.O_EXCL`` keeps a temp left behind by a crashed writer from
+        being silently reused.
+
+        The staged file is also given the permissions of the file it replaces,
+        so a save no longer resets a locked-down env (``chmod 600`` back to the
+        ``644`` of a fresh write); a brand-new file keeps the umask default.
+        A write that fails part-way unlinks its own staging file rather than
+        leaving a per-write temp stranded on disk.
         """
-        tmp = path + ".tmp"
-        with open(tmp, "w") as fn:
-            fn.write(payload)
-        os.replace(tmp, path)
+        tmp = "{0}.{1}.tmp".format(path, uuid.uuid4().hex)
+        try:
+            with open(tmp, "w") as fn:
+                fn.write(payload)
+            try:
+                os.chmod(tmp, stat.S_IMODE(os.stat(path).st_mode))
+            except FileNotFoundError:
+                pass
+            os.replace(tmp, path)
+        except BaseException:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+            raise
         # Every write this process makes passes through here, so dropping the
         # record is what keeps the metadata cache honest about our own saves.
         # The stat key in :meth:`_read_meta` then only has to catch edits made

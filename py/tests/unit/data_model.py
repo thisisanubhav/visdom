@@ -523,19 +523,20 @@ def test_interrupted_save_leaves_a_usable_env(store, monkeypatch):
     assert JSONStore(store.env_path).load_env("main") == _env()
 
 
-def test_stranded_staging_file_is_not_an_env(store, env_path, monkeypatch):
-    """A leftover .tmp is on disk but never mistaken for an environment.
+def test_stranded_staging_file_is_not_an_env(store, env_path):
+    """A leftover staging file is never mistaken for an environment.
 
-    list_envs only considers names ending in .json, and the staging file is
-    named <eid>.json.tmp precisely so that stays true.
+    list_envs only considers names ending in .json, and a staging file is named
+    <eid>.json.<token>.tmp precisely so that stays true. A save that raises now
+    unlinks its own temp (see the _atomic_write unit tests); this covers the
+    harder case of a writer killed outright before its rename, which cannot.
     """
     store.save_env("main", _env())
+    stranded = os.path.join(env_path, "main.json.0123456789abcdef.tmp")
+    with open(stranded, "w") as fn:
+        fn.write('{"partial":')
 
-    _fail_after(monkeypatch, prefix_bytes=8)
-    with pytest.raises(OSError):
-        store.save_env("main", _env("win_replacement"))
-
-    assert "main.json.tmp" in os.listdir(env_path)
+    assert os.path.basename(stranded) in os.listdir(env_path)
     assert store.list_envs() == ["main"]
 
 
