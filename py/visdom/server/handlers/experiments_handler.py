@@ -57,6 +57,7 @@ from visdom.utils.server_utils import (
     ensure_env_loaded,
     ensure_env_present,
     env_is_deleting,
+    escape_eid,
     extract_eid,
     hold_envs,
     register_window,
@@ -261,9 +262,13 @@ class ExperimentHparamsHandler(BaseHandler):
         """Validate a selection and return it as the spec stored on the window.
 
         The spec — ``{"query", "env_ids", "mode"}`` with the mode resolved and
-        ``env_ids`` de-duplicated in caller order — is plain JSON data: it is
-        written onto the window dict, persists with the environment, and is what
-        a later bare ``/experiments/hparams/update`` replays. Invalid argument
+        ``env_ids`` normalized through ``escape_eid`` then de-duplicated in
+        caller order — is plain JSON data: it is written onto the window dict,
+        persists with the environment, and is what a later bare
+        ``/experiments/hparams/update`` replays. Normalizing here matches how
+        ``ExperimentLogHandler`` stores env ids, so a slash-separated name like
+        ``cifar10/run1`` selects and live-updates the run it saved under
+        ``cifar10_run1`` instead of silently matching nothing. Invalid argument
         combinations raise ``HTTPError(400)``.
         """
         if mode is not None and mode not in VALID_MODES:
@@ -327,7 +332,9 @@ class ExperimentHparamsHandler(BaseHandler):
         return {
             "query": query if has_query else None,
             "env_ids": (
-                list(dict.fromkeys(env_ids)) if mode in ("env_ids", "both") else None
+                list(dict.fromkeys(escape_eid(env_id) for env_id in env_ids))
+                if mode in ("env_ids", "both")
+                else None
             ),
             "mode": mode,
         }

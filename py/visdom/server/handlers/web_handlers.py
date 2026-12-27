@@ -2334,6 +2334,12 @@ class ExperimentCompareHandler(BaseHandler):
 
         Length is checked before the ids are read, since the cost being bounded
         is loading them.
+
+        The ids are normalized through ``escape_eid`` and de-duplicated, as
+        ``ExperimentLogHandler`` stores them: otherwise a slash-separated name
+        like ``cifar10/run1`` would not match the run saved under
+        ``cifar10_run1``, and passing both ``cifar10/run1`` and ``cifar10_run1``
+        would compare the same run against itself.
         """
         value = args.get("env_ids")
         if value is None:
@@ -2356,7 +2362,7 @@ class ExperimentCompareHandler(BaseHandler):
             )
         if not all(isinstance(env_id, str) for env_id in value):
             raise tornado.web.HTTPError(400, reason="'env_ids' must contain strings")
-        return value
+        return list(dict.fromkeys(escape_eid(env_id) for env_id in value))
 
     @staticmethod
     async def wrap_func(handler, args):
